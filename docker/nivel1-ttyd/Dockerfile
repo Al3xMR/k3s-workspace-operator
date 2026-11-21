@@ -1,11 +1,16 @@
 FROM ubuntu:24.04
 
-RUN apt-get update && \
-    apt-get install -y ttyd curl ca-certificates sudo
+ENV DEBIAN_FRONTEND=noninteractive
 
-# Crear usuario, agregarlo al grupo sudo y permitir sudo sin contraseña
-RUN useradd -m -d /home/estudiante -s /bin/bash -G sudo estudiante && \
-    echo "estudiante ALL=(ALL) NOPASSWD:ALL" >> /etc/sudoers
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends sudo ca-certificates curl && \
+    useradd -m -d /home/estudiante -s /bin/bash -G sudo estudiante && \
+    echo "estudiante ALL=(ALL) NOPASSWD:ALL" >> /etc/sudoers && \
+    rm -rf /var/cache/apt/archives/* /var/lib/apt/lists/*
+
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends ttyd && \
+    rm -rf /var/cache/apt/archives/* /var/lib/apt/lists/*
 
 USER estudiante
 WORKDIR /home/estudiante/workspace
