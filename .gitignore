@@ -1,0 +1,26 @@
+# Go
+operator/bin/
+operator/manager
+*.exe
+*.test
+*.out
+coverage.*
+
+# Contenedores e imágenes exportadas
+*.tar
+*.tar.gz
+
+# Configuración local y secretos
+.env
+.env.*
+kubeconfig
+*.kubeconfig
+
+# Editores y sistema operativo
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
