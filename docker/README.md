@@ -1,43 +1,77 @@
-# Imágenes Base de Contenedores (`/docker`)
+# Imágenes Base de Entornos de Laboratorio
 
-Este directorio contiene las definiciones (`Dockerfiles`) y archivos de configuración de los entornos base utilizados para instanciar los laboratorios de los estudiantes en K3s.
+Este directorio contiene las definiciones y configuraciones de las tres imágenes base utilizadas por la plataforma de laboratorios sobre K3s. Todas parten de una capa común sobre `debian:trixie` diseñada para minimizar el consumo de almacenamiento mediante deduplicación en `containerd` y garantizar un arranque rápido sin depender de Snap ni `systemd`.
 
-La arquitectura divide los entornos en tres **Niveles de Servicio**, asignando la imagen correspondiente según los requerimientos de cada asignatura.
+---
 
-## Estructura de Directorios
+## Estructura del directorio
 
 ```text
 docker/
+├── README.md
 ├── nivel1-ttyd/
-│   └── Dockerfile          # Entorno CLI ligero (Terminal web)
+│   └── Dockerfile
 ├── nivel2-codeserver/
-│   └── Dockerfile          # Entorno de desarrollo IDE (VS Code web)
+│   └── Dockerfile
 └── nivel3-kasmvnc/
-    ├── Dockerfile          # Entorno de escritorio gráfico (XFCE4 + KasmVNC)
-    ├── entrypoint.sh       # Script de inicialización del servidor VNC
-    └── kasmvnc.yaml        # Configuración de red y resolución de KasmVNC
-
+    ├── Dockerfile
+    ├── scripts/
+    │   └── entrypoint.sh
+    └── config/
+        ├── firefox/
+        │   └── policies.json
+        ├── kasmvnc/
+        │   └── kasmvnc.yaml
+        └── xfce4/
+            ├── helpers.rc
+            ├── mimeapps.list
+            └── xfconf/
+                ├── xfce4-desktop.xml
+                ├── xfce4-panel.xml
+                ├── xfwm4.xml
+                └── xsettings.xml
 ```
 
-## Niveles de Servicio Implementados
+---
 
-* **Nivel 1 (`ttyd`):** Entorno de terminal pura accesible desde el navegador. Orientado a fundamentos de programación, bases de datos por CLI y redes. Expone el puerto `7681`.
-* **Nivel 2 (`code-server`):** Entorno visual basado en VS Code Web con telemetría deshabilitada. Orientado a desarrollo web, programación orientada a objetos y arquitectura de software. Expone el puerto `8080`.
-* **Nivel 3 (`kasmvnc`):** Entorno de escritorio gráfico completo sobre XFCE4 mínimo, transmitido vía WebSocket/HTTP sin requerir cliente VNC local. Orientado a asignaturas que exigen herramientas GUI (IDEs de escritorio, simuladores, diseño o graficación). Expone el puerto `6901`.
+## Capa base compartida
 
-## Decisiones de Diseño, Seguridad y Optimización
+Los tres `Dockerfile` comparten exactamente el mismo bloque inicial (`FROM`, `ENV` y primer `RUN`). Esto permite que Podman reutilice la caché durante la compilación y que `containerd` almacene la capa base una sola vez por nodo en K3s, compartiéndola en modo solo lectura (OverlayFS) entre todos los Pods activos.
 
-1. **Aislamiento Rootless:** Todos los contenedores inician bajo el usuario sin privilegios `estudiante` (UID > 1000) sobre Ubuntu 24.04.
-2. **Privilegios Internos (`sudo`):** El usuario `estudiante` pertenece al grupo `sudo` con `NOPASSWD`, permitiendo instalar paquetes o compilar dependencias dentro de su entorno efímero.
-3. **Deduplicación de Capas:** Los tres `Dockerfiles` comparten una primera capa idéntica (`sudo`, `ca-certificates`, `curl` y creación del usuario `estudiante`). Esto permite que `containerd` almacene y cargue esa capa una sola vez para todos los Pods del clúster.
-4. **Reducción de Peso:** Se emplea `--no-install-recommends` y la limpieza en la misma capa `RUN` de paquetes `.deb` descargados (`/var/cache/apt/archives/*`), el caché del instalador de `code-server` y documentación innecesaria en el entorno gráfico.
-5. **Punto de Montaje Persistente:** Los tres niveles fijan `/home/estudiante/workspace` como `WORKDIR`. El sistema operativo del contenedor es volátil; únicamente este directorio se enlaza al volumen NFS compartido mediante `subPath`.
+* **Sistema base:** `debian:trixie` con repositorios `main`, `contrib` y `non-free` habilitados en `/etc/apt/sources.list.d/debian.sources`.
+* **Localización:** Zona horaria `America/Guayaquil` y locale `es_EC.UTF-8` precompilado.
+* **Usuario y directorio de trabajo:** Usuario `estudiante` con `sudo` sin contraseña (`NOPASSWD:ALL`) y directorio `/home/estudiante/workspace` reservado para el montaje del volumen persistente NFS (`subPath`).
+* **Utilidades base:** `sudo`, `ca-certificates`, `curl`, `gnupg`, `lsb-release`, `tzdata`, `locales`, `man-db`, `manpages-es`, `procps`, `iproute2`, `iputils-ping`, `openssh-client`, `git`, `nano`, `less` y `unzip`.
+* **Optimización:** Instalación con `--no-install-recommends` y limpieza de `/var/cache/apt/archives/*` y `/var/lib/apt/lists/*` en la misma capa. *(Requiere ejecutar `sudo apt update` antes de instalar paquetes en tiempo de ejecución).*
 
-## Guía de Compilación Local (Podman)
+---
 
-Ejecuta los siguientes comandos desde la raíz del repositorio (`~/k3s-workspace-operator`).
+## Niveles de servicio
 
-### 1. Construir las imágenes
+| Nivel | Imagen local | Puerto | Interfaz | Tamaño reportado* | Uso principal |
+| :--- | :--- | :---: | :--- | :---: | :--- |
+| **Nivel 1** | `localhost/registro-local/base-nivel1-ttyd:latest` | `7681` | Terminal web (`ttyd` 1.7.7) | ~336 MiB | Sistemas Operativos, CLI, compilación y scripting |
+| **Nivel 2** | `localhost/registro-local/base-nivel2-codeserver:latest` | `8080` | IDE web (`code-server`) | ~1.0 GiB | Programación, estructuras de datos y desarrollo |
+| **Nivel 3** | `localhost/registro-local/base-nivel3-kasmvnc:latest` | `6901` | Escritorio web (`KasmVNC` 1.4.0 + XFCE4) | ~1.4 GiB | Herramientas gráficas, simuladores y navegación |
+
+*\*Los tamaños corresponden a la referencia total de cada imagen en `containerd`. Debido a la deduplicación de la capa base (~330 MiB), el espacio real combinado en disco ronda los 2.0–2.1 GiB independientemente del número de Pods en ejecución.*
+
+### Detalles por nivel
+
+* **Nivel 1 (`nivel1-ttyd`):** Descarga el binario estático oficial de `ttyd` (`1.7.7`) en `/usr/local/bin/ttyd` y ejecuta directamente `ttyd -W bash` sobre `/home/estudiante/workspace`.
+* **Nivel 2 (`nivel2-codeserver`):** Instala `code-server`, elimina la caché del instalador (`/root/.cache/code-server`) y arranca con `--auth none`, `--disable-telemetry` y apertura directa en `/home/estudiante/workspace`.
+* **Nivel 3 (`nivel3-kasmvnc`):**
+  * **Escritorio y estética:** XFCE4 mínimo con una única barra inferior estilo Windows (`xfce4-whiskermenu-plugin`, lista de ventanas, bandeja del sistema, reloj y botón de mostrar escritorio). Incluye temas e iconos de Zorin OS (`ZorinBlue-Light` activo por defecto para laboratorios diurnos y `ZorinBlue-Dark` disponible como alternativa), renderizado SVG (`librsvg2-common`), fuentes (`fonts-dejavu-core`, `fonts-liberation`, `fonts-noto-color-emoji`) y fondo de `desktop-base`.
+  * **Navegador endurecido:** `firefox-esr` en español (`firefox-esr-l10n-es-es`) configurado mediante `/etc/firefox/policies/policies.json` (sin telemetría, Pocket, sugerencias patrocinadas, cuentas de Firefox ni guardado de contraseñas). Declarado como navegador y visor de PDF predeterminado mediante `helpers.rc` y `mimeapps.list`.
+  * **Utilidades gráficas:** `thunar`, `thunar-archive-plugin`, `gvfs`, `xdg-utils`, `xarchiver`, `mousepad`, `ristretto`, `xfce4-screenshooter`, `xfce4-taskmanager`, `xfce4-notifyd` y `xclip`. Se excluyen bloqueadores de pantalla y gestores de hardware.
+
+---
+
+## Compilación y pruebas locales con Podman
+
+Ejecutar todos los comandos desde la raíz del repositorio (`~/k3s-workspace-operator`).
+
+### Compilar las imágenes
 
 ```bash
 podman build -t localhost/registro-local/base-nivel1-ttyd:latest ./docker/nivel1-ttyd/
@@ -45,69 +79,64 @@ podman build -t localhost/registro-local/base-nivel2-codeserver:latest ./docker/
 podman build -t localhost/registro-local/base-nivel3-kasmvnc:latest ./docker/nivel3-kasmvnc/
 ```
 
-Verificar el peso resultante:
+### Probar en contenedores efímeros
 
 ```bash
-podman images | grep registro-local
+# Nivel 1 -> http://localhost:7681
+podman run --rm -d -p 7681:7681 --name test-nivel1 localhost/registro-local/base-nivel1-ttyd:latest
+
+# Nivel 2 -> http://localhost:8080
+podman run --rm -d -p 8080:8080 --name test-nivel2 localhost/registro-local/base-nivel2-codeserver:latest
+
+# Nivel 3 -> http://localhost:6901
+podman run --rm -d -p 6901:6901 --name test-nivel3 localhost/registro-local/base-nivel3-kasmvnc:latest
 ```
 
-### 2. Probar localmente (Opcional)
+Para detener y eliminar las instancias de prueba:
 
 ```bash
-podman run --rm -d -p 7681:7681 --name test-ttyd localhost/registro-local/base-nivel1-ttyd:latest
-podman run --rm -d -p 8080:8080 --name test-codeserver localhost/registro-local/base-nivel2-codeserver:latest
-podman run --rm -d -p 6901:6901 --name test-kasmvnc localhost/registro-local/base-nivel3-kasmvnc:latest
+podman stop test-nivel1 test-nivel2 test-nivel3
 ```
 
-* Nivel 1: `http://localhost:7681`
-* Nivel 2: `http://localhost:8080`
-* Nivel 3: `http://localhost:6901`
+---
 
-### 3. Importar al runtime de K3s (`containerd`)
+## Integración con K3s (`containerd`)
 
-Para usar las imágenes en el clúster local sin un registro remoto:
+Para transferir las imágenes compiladas con Podman al almacén interno de K3s sin crear archivos `.tar` intermedios:
 
 ```bash
-podman save localhost/registro-local/base-nivel1-ttyd:latest | sudo k3s ctr images import -
-podman save localhost/registro-local/base-nivel2-codeserver:latest | sudo k3s ctr images import -
-podman save localhost/registro-local/base-nivel3-kasmvnc:latest | sudo k3s ctr images import -
+for img in base-nivel1-ttyd base-nivel2-codeserver base-nivel3-kasmvnc; do
+  podman save "localhost/registro-local/${img}:latest" | sudo k3s ctr images import -
+done
 ```
 
-Confirmar que K3s registró las imágenes:
+Verificar la disponibilidad en el clúster:
 
 ```bash
 sudo k3s ctr images ls | grep registro-local
 ```
 
-### 4. Prueba de Ejecución en K3s
+### Requisito en manifiestos de Kubernetes
 
-Crea un manifiesto temporal (`test-pod.yaml`) usando `imagePullPolicy: Never` para forzar la imagen local (ejemplo con Nivel 3; para Nivel 1 o 2 cambia la imagen y el puerto a `7681` u `8080`):
+Como las imágenes usan la etiqueta `:latest` sin un servidor de registro HTTP activo en `localhost`, todo manifiesto de Pod o plantilla generada por el Operador debe declarar explícitamente:
 
 ```yaml
-apiVersion: v1
-kind: Pod
-metadata:
-  name: test-kasmvnc
-  namespace: lab-estudiante
-spec:
-  containers:
-  - name: workspace
-    image: localhost/registro-local/base-nivel3-kasmvnc:latest
-    imagePullPolicy: Never
-    ports:
-    - containerPort: 6901
+image: localhost/registro-local/base-nivel1-ttyd:latest
+imagePullPolicy: Never
 ```
 
-Despliegue y verificación:
+---
 
-```bash
-kubectl apply -f test-pod.yaml
-kubectl get pods -n lab-estudiante
-kubectl port-forward pod/test-kasmvnc 6901:6901 -n lab-estudiante
-```
+## Creación de imágenes derivadas por curso
 
-Abre `http://localhost:6901` en el navegador para validar el escritorio XFCE4. Al finalizar, detén el reenvío con `Ctrl+C` y elimina el Pod:
+Las asignaturas que requieran herramientas específicas deben extender uno de los tres niveles en lugar de modificar las imágenes base:
 
-```bash
-kubectl delete -f test-pod.yaml
+```dockerfile
+FROM localhost/registro-local/base-nivel2-codeserver:latest
+
+USER root
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends python3 python3-pip && \
+    rm -rf /var/cache/apt/archives/* /var/lib/apt/lists/*
+USER estudiante
 ```
