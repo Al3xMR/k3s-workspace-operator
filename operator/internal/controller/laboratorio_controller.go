@@ -23,20 +23,43 @@ func (r *LaboratorioReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 	var lab plataformav1alpha1.Laboratorio
 	if err := r.Get(ctx, req.NamespacedName, &lab); err != nil {
 		if apierrors.IsNotFound(err) {
-			logger.Info("Laboratorio eliminado", "name", req.Name, "namespace", req.Namespace)
+			logger.Info("Laboratorio eliminado",
+				"namespace", req.Namespace,
+				"name", req.Name,
+			)
 			return ctrl.Result{}, nil
 		}
+		logger.Error(err, "error al obtener Laboratorio",
+			"namespace", req.Namespace,
+			"name", req.Name,
+		)
 		return ctrl.Result{}, err
 	}
 
-	logger.Info("Laboratorio detectado",
-		"name", lab.Name,
+	if !lab.DeletionTimestamp.IsZero() {
+		logger.Info("Laboratorio marcado para eliminacion",
+			"namespace", lab.Namespace,
+			"name", lab.Name,
+			"estudiante", lab.Spec.CorreoInstitucional,
+		)
+		return ctrl.Result{}, nil
+	}
+
+	evento := "actualizado"
+	if lab.Status.Fase == "" && lab.Generation == 1 {
+		evento = "creado"
+	}
+
+	logger.Info("Solicitud de Laboratorio recibida",
+		"evento", evento,
 		"namespace", lab.Namespace,
+		"name", lab.Name,
 		"estudiante", lab.Spec.CorreoInstitucional,
 		"materia", lab.Spec.CodigoMateria,
 		"paralelo", lab.Spec.Paralelo,
 		"nivel", lab.Spec.Nivel,
-		"fase", lab.Status.Fase,
+		"inactividadMin", lab.Spec.TiempoInactividadMinutos,
+		"faseActual", lab.Status.Fase,
 	)
 
 	return ctrl.Result{}, nil

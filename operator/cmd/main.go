@@ -36,12 +36,21 @@ func main() {
 		os.Exit(1)
 	}
 
-	reconciler := &controller.LaboratorioReconciler{
+	labReconciler := &controller.LaboratorioReconciler{
 		Client: mgr.GetClient(),
 		Scheme: mgr.GetScheme(),
 	}
-	if err := reconciler.SetupWithManager(mgr); err != nil {
+	if err := labReconciler.SetupWithManager(mgr); err != nil {
 		logger.Error(err, "error al registrar controlador de Laboratorio")
+		os.Exit(1)
+	}
+
+	plantillaReconciler := &controller.PlantillaCursoReconciler{
+		Client: mgr.GetClient(),
+		Scheme: mgr.GetScheme(),
+	}
+	if err := plantillaReconciler.SetupWithManager(mgr); err != nil {
+		logger.Error(err, "error al registrar controlador de PlantillaCurso")
 		os.Exit(1)
 	}
 
